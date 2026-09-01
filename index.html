@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Smart Einkaufsliste</title>
+  <meta name="description" content="Eine moderne, smarte Einkaufsliste mit Echtzeit-Synchronisation">
+  <link rel="stylesheet" href="styles.css?v=2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- SortableJS for smooth drag and drop -->
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+  <!-- Phosphor Icons for premium icons -->
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+</head>
+<body>
+  <div class="app-container">
+    <header class="app-header no-print">
+      <div class="header-content">
+        <h1><i class="ph-fill ph-shopping-cart"></i> ShopSync</h1>
+        
+        <div class="list-selector-container">
+          <select id="listSelector" class="modern-select" aria-label="Liste auswählen">
+            <!-- Options dynamically populated -->
+          </select>
+          <button id="addListBtn" class="icon-btn" title="Neue Liste erstellen">
+            <i class="ph ph-plus"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div class="list-header no-print">
+        <h2 id="currentListName">Meine Liste</h2>
+        <div class="list-actions">
+          <button id="addGroupBtn" class="icon-btn" title="Neue Gruppe hinzufügen" style="width: 48px; height: 48px; border-radius: 12px; background: var(--primary);">
+            <i class="ph ph-folder-plus" style="font-size: 1.5rem;"></i>
+          </button>
+          <button id="resetListBtn" class="icon-btn" title="Alle abgehakten Artikel wieder aktivieren" style="width: 48px; height: 48px; border-radius: 12px; background: var(--success);">
+            <i class="ph ph-arrow-counter-clockwise" style="font-size: 1.5rem;"></i>
+          </button>
+          <button id="printBtn" class="icon-btn" title="Liste drucken" style="width: 48px; height: 48px; border-radius: 12px;">
+            <i class="ph ph-printer" style="font-size: 1.5rem;"></i>
+          </button>
+          <button id="deleteListBtn" class="icon-btn" title="Aktuelle Liste löschen" style="width: 48px; height: 48px; border-radius: 12px; background: var(--danger);">
+            <i class="ph ph-trash" style="font-size: 1.5rem;"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Visible only during print -->
+      <h2 class="print-only print-title">Einkaufsliste: <span id="printListName"></span></h2>
+
+      <div class="add-item-container no-print">
+        <button id="micBtn" class="icon-btn mic-btn" title="Spracheingabe starten" style="flex-shrink: 0; width: 48px; height: 48px; border-radius: 12px; background: var(--primary);">
+          <i class="ph ph-microphone" style="font-size: 1.5rem;"></i>
+        </button>
+        <div style="flex: 1; display: flex; flex-direction: column; gap: 4px;">
+          <input type="text" id="newItemInput" placeholder="Was brauchen wir? (Bsp: Milch)" autocomplete="off">
+          <select id="newItemGroupSelect" class="modern-select" style="font-size: 0.9rem; padding: 6px;">
+            <option value="unassigned">Ungruppiert</option>
+          </select>
+        </div>
+        <button id="addItemBtn" class="primary-btn">
+          <i class="ph ph-plus-circle"></i> Hinzufügen
+        </button>
+      </div>
+
+      <div class="items-container" id="groupsContainer">
+        <!-- Groups and items will be injected here -->
+      </div>
+
+      <div class="archive-section no-print" id="archiveSection" style="display: none;">
+        <div class="archive-header" id="archiveHeader">
+          <i class="ph ph-caret-down" id="archiveToggleIcon"></i>
+          <span>Archiv / Erledigt (<span id="archiveCount">0</span>)</span>
+        </div>
+        <ul id="archiveList" class="archive-list" style="display: none;">
+          <!-- Archived items injected here -->
+        </ul>
+      </div>
+    </main>
+
+    <!-- Floating Trash Zone for Drag and Drop -->
+    <div id="trashZone" class="trash-zone no-print">
+      <div class="trash-content">
+        <i class="ph ph-trash"></i>
+        <span>Hierhin ziehen zum Löschen</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for New List -->
+  <div id="newListModal" class="modal-overlay no-print">
+    <div class="modal">
+      <h3>Neue Einkaufsliste</h3>
+      <input type="text" id="newListNameInput" placeholder="Name (z.B. Rewe, Rossmann)">
+      <div class="modal-actions">
+        <button id="cancelListBtn" class="secondary-btn">Abbrechen</button>
+        <button id="confirmListBtn" class="primary-btn">Erstellen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for New Group -->
+  <div id="newGroupModal" class="modal-overlay no-print">
+    <div class="modal">
+      <h3>Neue Gruppe</h3>
+      <input type="text" id="newGroupNameInput" placeholder="Name (z.B. Kühlregal, Obst)">
+      <div class="modal-actions">
+        <button id="cancelGroupBtn" class="secondary-btn">Abbrechen</button>
+        <button id="confirmGroupBtn" class="primary-btn">Erstellen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for Editing Item -->
+  <div id="editItemModal" class="modal-overlay no-print">
+    <div class="modal">
+      <h3>Eintrag bearbeiten</h3>
+      <input type="text" id="editItemNameInput" placeholder="Artikelname (z.B. Milch)">
+      <div class="modal-actions">
+        <button id="cancelEditBtn" class="secondary-btn">Abbrechen</button>
+        <button id="confirmEditBtn" class="primary-btn">Speichern</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for Reviving Item -->
+  <div id="reviveItemModal" class="modal-overlay no-print">
+    <div class="modal">
+      <h3>Artikel wiederherstellen</h3>
+      <p style="margin-bottom: 12px; color: var(--text-muted);">In welche Gruppe soll der Artikel verschoben werden?</p>
+      <select id="reviveItemGroupSelect" class="modern-select" style="width: 100%; margin-bottom: 24px;">
+        <option value="unassigned">Ungruppiert</option>
+      </select>
+      <div class="modal-actions">
+        <button id="cancelReviveBtn" class="secondary-btn">Abbrechen</button>
+        <button id="confirmReviveBtn" class="primary-btn">Wiederherstellen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase via CDN -->
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+
+  <script src="app.js?v=2"></script>
+</body>
+</html>
