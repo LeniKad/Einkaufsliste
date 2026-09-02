@@ -547,7 +547,11 @@ function deleteItem(itemId) {
 function increaseQty(itemId) {
   const item = appData.items[appData.currentListId].find(i => i.id === itemId);
   if (item) {
-    item.quantity = (item.quantity || 1) + 1;
+    if (item.quantity === undefined || item.quantity === null) {
+      item.quantity = 1;
+    } else {
+      item.quantity += 1;
+    }
     saveData();
     renderCurrentList();
   }
