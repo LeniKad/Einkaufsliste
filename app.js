@@ -299,7 +299,7 @@ function renderCurrentList() {
 
 function createGroupElement(groupId, groupName, groupItems) {
   const div = document.createElement('div');
-  div.className = 'group-wrapper';
+  div.className = `group-wrapper ${groupItems.length === 0 ? 'empty-group' : ''}`;
   div.dataset.id = groupId;
   
   const isUnassigned = groupId === 'unassigned';

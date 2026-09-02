@@ -507,10 +507,10 @@ button {
   .app-container {
     display: block !important;
     box-shadow: none;
-    width: 148mm !important;
-    max-width: 148mm !important;
+    width: 100% !important;
+    max-width: 100% !important;
     margin: 0 !important; 
-    padding: 15mm 15mm 0 15mm !important;
+    padding: 15mm !important;
     min-height: auto;
     border: none;
   }
@@ -523,7 +523,7 @@ button {
     padding: 0;
   }
 
-  .no-print, .modal-overlay, .trash-zone {
+  .no-print, .modal-overlay, .trash-zone, .empty-group {
     display: none !important;
   }
 
@@ -540,10 +540,8 @@ button {
 
   #groupsContainer {
     display: block;
-    column-count: 2;
-    column-fill: auto;
-    height: 165mm;
-    column-gap: 15px;
+    column-count: 3;
+    column-gap: 20px;
     padding-bottom: 0;
     margin: 0;
   }
