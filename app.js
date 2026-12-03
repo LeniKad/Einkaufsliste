@@ -63,6 +63,7 @@ const elements = {
   confirmGroupBtn: document.getElementById('confirmGroupBtn'),
   editItemModal: document.getElementById('editItemModal'),
   editItemNameInput: document.getElementById('editItemNameInput'),
+  editItemGroupSelect: document.getElementById('editItemGroupSelect'),
   cancelEditBtn: document.getElementById('cancelEditBtn'),
   confirmEditBtn: document.getElementById('confirmEditBtn'),
   reviveItemModal: document.getElementById('reviveItemModal'),
@@ -76,6 +77,10 @@ function init() {
   loadData();
   setupEventListeners();
   setupSpeechRecognition();
+}
+
+function normalizeItemText(str) {
+  return (str || '').trim().replace(/\s+/g, ' ').replace(/[.,!?:;]+$/, '').trim().toLowerCase();
 }
 
 function setupSpeechRecognition() {
@@ -98,17 +103,8 @@ function setupSpeechRecognition() {
         alert("Bitte erstelle zuerst eine Gruppe, bevor du Artikel hinzufügst!");
         return;
       }
-      if (!appData.items[appData.currentListId]) appData.items[appData.currentListId] = [];
       const groupId = elements.newItemGroupSelect.value;
-      appData.items[appData.currentListId].unshift({
-        id: 'item_' + Date.now().toString(36) + Math.random().toString(36).substr(2),
-        text: transcript,
-        done: false,
-        groupId: groupId
-      });
-      saveData();
-      renderCurrentList();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      addOrReviveItem(transcript, groupId);
     }
   };
 
@@ -149,6 +145,50 @@ function loadData() {
   });
 }
 
+function deduplicateListItems(listId) {
+  const items = appData.items[listId] || [];
+  const groups = appData.groups[listId] || [];
+  const seenActive = new Set();
+  const seenArchived = new Set();
+  const cleanItems = [];
+
+  // Pass 1: Keep unique active items
+  items.forEach(item => {
+    const key = normalizeItemText(item.text);
+    if (!key) return;
+    if (!item.done) {
+      if (!seenActive.has(key)) {
+        seenActive.add(key);
+        cleanItems.push(item);
+      }
+    }
+  });
+
+  // Sort archived items so that items with a valid group come first
+  const archivedItems = items.filter(i => i.done);
+  archivedItems.sort((a, b) => {
+    const aHasGroup = a.groupId && groups.some(g => g.id === a.groupId) ? 1 : 0;
+    const bHasGroup = b.groupId && groups.some(g => g.id === b.groupId) ? 1 : 0;
+    return bHasGroup - aHasGroup;
+  });
+
+  // Pass 2: Keep unique archived items (only if not already active)
+  archivedItems.forEach(item => {
+    const key = normalizeItemText(item.text);
+    if (!key) return;
+    if (!seenActive.has(key) && !seenArchived.has(key)) {
+      seenArchived.add(key);
+      cleanItems.push(item);
+    }
+  });
+
+  const changed = cleanItems.length !== items.length;
+  if (changed) {
+    appData.items[listId] = cleanItems;
+  }
+  return changed;
+}
+
 function ensureAppDataIntegrity() {
   if (!appData) appData = { lists: [], groups: {}, items: {}, currentListId: null };
   if (!appData.lists) appData.lists = [];
@@ -176,10 +216,15 @@ function ensureAppDataIntegrity() {
         migrated = true;
       }
     });
+
+    if (deduplicateListItems(l.id)) {
+      migrated = true;
+    }
   });
 
-  if (migrated && !isIncomingFirebaseUpdate) {
-    saveData();
+  if (migrated) {
+    localStorage.setItem('shopsync_data', JSON.stringify(appData));
+    dbRef.set(appData).catch(err => console.error("Firebase Sync Error", err));
   }
 }
 
@@ -253,12 +298,15 @@ function renderCurrentList() {
   
   populateGroupSelect(elements.newItemGroupSelect);
   populateGroupSelect(elements.reviveItemGroupSelect);
+  populateGroupSelect(elements.editItemGroupSelect);
   
   const items = appData.items[appData.currentListId] || [];
   const groups = appData.groups[appData.currentListId] || [];
   
   const activeItems = items.filter(i => !i.done);
-  const archivedItems = items.filter(i => i.done);
+  const archivedItems = items
+    .filter(i => i.done)
+    .sort((a, b) => (a.text || '').localeCompare(b.text || '', 'de', { sensitivity: 'base' }));
 
   const itemsByGroup = { unassigned: [] };
   groups.forEach(g => itemsByGroup[g.id] = []);
@@ -424,6 +472,7 @@ function toggleAllItems() {
   if (items.length === 0) return;
   const hasDoneItems = items.some(item => item.done);
   items.forEach(item => { item.done = !hasDoneItems; });
+  deduplicateListItems(appData.currentListId);
   saveData();
   renderCurrentList();
 }
@@ -434,10 +483,22 @@ function toggleItem(itemId) {
   const item = items.find(i => i.id === itemId);
   if (item) {
     if (item.done) {
-      // Trying to revive
+      // Trying to revive from archive
+      const lowerText = normalizeItemText(item.text);
+      // Clean up any other duplicates with same text
+      appData.items[appData.currentListId] = items.filter(i => i === item || normalizeItemText(i.text) !== lowerText);
+
       const groupExists = item.groupId && groups.some(g => g.id === item.groupId);
       if (groupExists) {
         item.done = false;
+        const idx = appData.items[appData.currentListId].indexOf(item);
+        if (idx > -1) {
+          appData.items[appData.currentListId].splice(idx, 1);
+          appData.items[appData.currentListId].unshift(item);
+        }
+        if (item.groupId && collapsedGroups[item.groupId]) {
+          collapsedGroups[item.groupId] = false;
+        }
         saveData();
         renderCurrentList();
       } else {
@@ -453,10 +514,99 @@ function toggleItem(itemId) {
       }
     } else {
       item.done = true;
+      const lowerText = normalizeItemText(item.text);
+      appData.items[appData.currentListId] = items.filter(i => i === item || normalizeItemText(i.text) !== lowerText);
       saveData();
       renderCurrentList();
     }
   }
+}
+
+function addOrReviveItem(text, targetGroupId) {
+  const cleanText = (text || '').trim().replace(/\s+/g, ' ').replace(/[.,!?:;]+$/, '').trim();
+  if (!cleanText) return;
+
+  const currentListId = appData.currentListId;
+  if (!appData.items[currentListId]) appData.items[currentListId] = [];
+  const items = appData.items[currentListId];
+  const groups = appData.groups[currentListId] || [];
+  const lowerText = normalizeItemText(cleanText);
+
+  // 1. Is it already active in the list?
+  const existingActive = items.find(i => !i.done && normalizeItemText(i.text) === lowerText);
+  if (existingActive) {
+    // Remove any leftover duplicate copies in the archive
+    appData.items[currentListId] = items.filter(i => !(i.done && normalizeItemText(i.text) === lowerText));
+    
+    // Uncollapse its group so it's visible to the user
+    if (existingActive.groupId && collapsedGroups[existingActive.groupId]) {
+      collapsedGroups[existingActive.groupId] = false;
+    }
+    saveData();
+    renderCurrentList();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+
+  // 2. Is it in the archive? Revive it!
+  const archivedMatches = items.filter(i => i.done && normalizeItemText(i.text) === lowerText);
+  if (archivedMatches.length > 0) {
+    // Prefer match that already has a valid group
+    archivedMatches.sort((a, b) => {
+      const aHasGroup = a.groupId && groups.some(g => g.id === a.groupId) ? 1 : 0;
+      const bHasGroup = b.groupId && groups.some(g => g.id === b.groupId) ? 1 : 0;
+      return bHasGroup - aHasGroup;
+    });
+
+    const itemToRevive = archivedMatches[0];
+    itemToRevive.done = false;
+
+    // Keep stored group if still valid, otherwise use selected group
+    const groupExists = itemToRevive.groupId && groups.some(g => g.id === itemToRevive.groupId);
+    if (!groupExists && targetGroupId) {
+      itemToRevive.groupId = targetGroupId;
+    }
+
+    // Uncollapse group if collapsed
+    if (itemToRevive.groupId && collapsedGroups[itemToRevive.groupId]) {
+      collapsedGroups[itemToRevive.groupId] = false;
+    }
+
+    // Remove any additional duplicate copies in the archive
+    const extraDuplicates = archivedMatches.slice(1);
+    if (extraDuplicates.length > 0) {
+      appData.items[currentListId] = appData.items[currentListId].filter(i => !extraDuplicates.includes(i));
+    }
+
+    // Move revived item to the top of active items
+    const currentIndex = appData.items[currentListId].indexOf(itemToRevive);
+    if (currentIndex > -1) {
+      appData.items[currentListId].splice(currentIndex, 1);
+      appData.items[currentListId].unshift(itemToRevive);
+    }
+
+    saveData();
+    renderCurrentList();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+
+  // 3. Brand new item
+  const newItem = {
+    id: 'item_' + Date.now().toString(36) + Math.random().toString(36).substr(2),
+    text: cleanText,
+    done: false,
+    groupId: targetGroupId
+  };
+
+  if (targetGroupId && collapsedGroups[targetGroupId]) {
+    collapsedGroups[targetGroupId] = false;
+  }
+
+  appData.items[currentListId].unshift(newItem);
+  saveData();
+  renderCurrentList();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function addItem() {
@@ -471,19 +621,8 @@ function addItem() {
   const groupId = elements.newItemGroupSelect.value;
   if (!groupId) return;
   
-  if (!appData.items[appData.currentListId]) appData.items[appData.currentListId] = [];
-  
-  appData.items[appData.currentListId].unshift({
-    id: 'item_' + Date.now().toString(36) + Math.random().toString(36).substr(2),
-    text: text,
-    done: false,
-    groupId: groupId
-  });
-  
+  addOrReviveItem(text, groupId);
   elements.newItemInput.value = '';
-  saveData();
-  renderCurrentList();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function createNewList(name) {
@@ -532,6 +671,7 @@ function deleteGroup(groupId) {
         item.done = true; // Send to archive
       }
     });
+    deduplicateListItems(appData.currentListId);
     saveData();
     renderCurrentList();
   }
@@ -572,6 +712,10 @@ function openEditModal(itemId) {
   if (item) {
     editingItemId = itemId;
     elements.editItemNameInput.value = item.text;
+    populateGroupSelect(elements.editItemGroupSelect);
+    if (item.groupId && Array.from(elements.editItemGroupSelect.options).some(o => o.value === item.groupId)) {
+      elements.editItemGroupSelect.value = item.groupId;
+    }
     elements.editItemModal.classList.add('active');
     setTimeout(() => elements.editItemNameInput.focus(), 100);
   }
@@ -579,11 +723,26 @@ function openEditModal(itemId) {
 
 function saveEditedItem() {
   if (!editingItemId) return;
-  const item = appData.items[appData.currentListId].find(i => i.id === editingItemId);
+  const listId = appData.currentListId;
+  const items = appData.items[listId] || [];
+  const item = items.find(i => i.id === editingItemId);
   if (item) {
-    const newText = elements.editItemNameInput.value.trim();
+    const newText = elements.editItemNameInput.value.trim().replace(/\s+/g, ' ');
+    const newGroupId = elements.editItemGroupSelect.value;
     if (newText) {
       item.text = newText;
+      if (newGroupId) {
+        item.groupId = newGroupId;
+        if (!item.done && collapsedGroups[newGroupId]) {
+          collapsedGroups[newGroupId] = false;
+        }
+      }
+      const lowerNew = normalizeItemText(newText);
+      if (!item.done) {
+        appData.items[listId] = items.filter(i => i === item || normalizeItemText(i.text) !== lowerNew);
+      } else {
+        deduplicateListItems(listId);
+      }
       saveData();
       renderCurrentList();
     }
@@ -743,10 +902,22 @@ function setupEventListeners() {
   });
   elements.confirmReviveBtn.addEventListener('click', () => {
     if (revivingItemId) {
-      const item = appData.items[appData.currentListId].find(i => i.id === revivingItemId);
+      const items = appData.items[appData.currentListId];
+      const item = items.find(i => i.id === revivingItemId);
       if (item) {
         item.done = false;
         item.groupId = elements.reviveItemGroupSelect.value;
+        const lowerText = normalizeItemText(item.text);
+        appData.items[appData.currentListId] = items.filter(i => i === item || !(i.done && normalizeItemText(i.text) === lowerText));
+
+        const idx = appData.items[appData.currentListId].indexOf(item);
+        if (idx > -1) {
+          appData.items[appData.currentListId].splice(idx, 1);
+          appData.items[appData.currentListId].unshift(item);
+        }
+        if (item.groupId && collapsedGroups[item.groupId]) {
+          collapsedGroups[item.groupId] = false;
+        }
         saveData();
         renderCurrentList();
       }
